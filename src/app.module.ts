@@ -1,59 +1,53 @@
 import { Module } from '@nestjs/common';
-import { AppController } from './app.controller';
-import { AppService } from './app.service';
-import { AuthModule } from './auth/auth.module';
-import { PersonaModule } from './persona/persona.module';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
-import { UsuarioModule } from './usuario/usuario.module';
 import { JwtModule } from '@nestjs/jwt';
-// import { jwtConstants } from './auth/config/constants';
-import { ActividadModule } from './actividad/actividad.module';
-import { GrupoModule } from './grupo/grupo.module';
-import { PuntuacionModule } from './puntuacion/puntuacion.module';
+import { APP_GUARD } from '@nestjs/core';
+import { AppController } from './app.controller';
+import { AuthGuard } from './common/auth/auth.guard';
+import { RolesGuard } from './common/auth/roles.guard';
+import { buildDatabaseConfig } from './config/database.config';
+import { GatewayModule } from './gateway/gateway.module';
+import { MailModule } from './modules/mail/mail.module';
+import { AuthModule } from './modules/auth/auth.module';
+import { PersonasModule } from './modules/personas/personas.module';
+import { UsuariosModule } from './modules/usuarios/usuarios.module';
+import { JovenesModule } from './modules/jovenes/jovenes.module';
+import { ConfiguracionModule } from './modules/configuracion/configuracion.module';
+import { AiAssistantModule } from './modules/asistente-ia/asistente-ia.module';
+import { WhatsappModule } from './modules/whatsapp/whatsapp.module';
+import { ComunicadosModule } from './modules/comunicados/comunicados.module';
+import { DashboardModule } from './modules/dashboard/dashboard.module';
+import { CampamentosModule } from './modules/campamentos/campamentos.module';
+import { SeedersModule } from './modules/seeders/seeders.module';
+
 @Module({
   imports: [
-    AuthModule,
-    PersonaModule,
-    ConfigModule.forRoot({ isGlobal: true }),
+    ConfigModule.forRoot({ isGlobal: true, envFilePath: ['.env'] }),
     TypeOrmModule.forRootAsync({
       imports: [ConfigModule],
       inject: [ConfigService],
-      useFactory: (config: ConfigService) => ({
-        type: 'postgres',
-        host: config.get<string>('DATABASE_HOST'),
-        port: config.get<number>('DATABASE_PORT'),
-        username: config.get<string>('DATABASE_USER'),
-        password: config.get<string>('DATABASE_PASSWORD'),
-        database: config.get<string>('DATABASE_NAME'),
-        ssl: false,
-        //ssl: {
-        //  rejectUnauthorized: false, // necesario para Neon, Render, etc.
-        //},
-        autoLoadEntities: true,
-        synchronize: true, // solo desarrollo
-      }),
+      useFactory: buildDatabaseConfig,
     }),
-    // JwtModule.registerAsync({
-    //   inject: [ConfigService],
-    //   useFactory: (config: ConfigService) => ({
-    //     secret: config.get<string>('JWT_SECRET'),
-    //     signOptions: { expiresIn: config.get<string>('JWT_EXPIRES_IN') },
-    //   }),
-    // }),
-
-    JwtModule.register({
-      global: true,
-      secret: process.env.JWT_SECRET,
-      // secret: jwtConstants.secret,
-      signOptions: { expiresIn: '60s' },
-    }),
-    UsuarioModule,
-    ActividadModule,
-    GrupoModule,
-    PuntuacionModule,
+    JwtModule.register({ global: true }),
+    GatewayModule,
+    MailModule,
+    AuthModule,
+    PersonasModule,
+    UsuariosModule,
+    ConfiguracionModule,
+    JovenesModule,
+    AiAssistantModule,
+    WhatsappModule,
+    ComunicadosModule,
+    DashboardModule,
+    CampamentosModule,
+    SeedersModule,
   ],
   controllers: [AppController],
-  providers: [AppService],
+  providers: [
+    { provide: APP_GUARD, useClass: AuthGuard },
+    { provide: APP_GUARD, useClass: RolesGuard },
+  ],
 })
 export class AppModule {}

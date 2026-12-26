@@ -3,7 +3,19 @@
   "collection": "@nestjs/schematics",
   "sourceRoot": "src",
   "compilerOptions": {
-    "plugins": ["@nestjs/swagger"],
-    "deleteOutDir": true
+    "plugins": [
+      "@nestjs/swagger"
+    ],
+    "deleteOutDir": true,
+    "assets": [
+      {
+        "include": "mail/templates/**/*",
+        "watchAssets": true
+      },
+      {
+        "include": "../assets/**/*",
+        "watchAssets": true
+      }
+    ]
   }
 }

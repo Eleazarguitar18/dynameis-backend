@@ -1,0 +1,23 @@
+<h1 style="margin:0 0 16px 0;font-family:Georgia,'Times New Roman',serif;font-size:24px;color:#f3dfae;letter-spacing:.5px;">¡Bienvenido/a a Dynameis!</h1>
+<p style="margin:0 0 16px 0;font-size:15px;line-height:1.7;color:#f8efdf;">Hola <strong>{{nombre}}</strong>,</p>
+<p style="margin:0 0 16px 0;font-size:15px;line-height:1.7;color:rgba(248,239,223,.82);">
+  Tu cuenta en el sistema de la Sociedad de Jóvenes San Pablo fue creada correctamente.
+  Estos son tus datos de acceso:
+</p>
+<table role="presentation" cellpadding="0" cellspacing="0" style="width:100%;background-color:#140809;border:1px solid rgba(226,188,110,.22);border-radius:12px;margin:20px 0;">
+  <tr>
+    <td style="padding:18px 20px;font-size:14px;line-height:1.9;color:#f8efdf;">
+      <strong style="color:#e9c67c;">Correo:</strong> {{email}}<br />
+      <strong style="color:#e9c67c;">Contraseña temporal:</strong> {{password}}<br />
+      <strong style="color:#e9c67c;">Rol:</strong> {{rol}}
+    </td>
+  </tr>
+</table>
+<p style="margin:0 0 20px 0;font-size:14px;line-height:1.7;color:rgba(248,239,223,.75);">
+  Por seguridad, te recomendamos cambiar tu contraseña la primera vez que ingreses al sistema.
+</p>
+{{#if url}}
+<p style="margin:0 0 8px 0;">
+  <a href="{{url}}" style="display:inline-block;padding:13px 24px;border-radius:10px;background:linear-gradient(135deg,#f8de9c 0%,#e0b458 50%,#c9983d 100%);color:#1b0a0c;font-weight:700;text-decoration:none;font-size:14px;letter-spacing:.4px;">Ingresar a Dynameis</a>
+</p>
+{{/if}}
