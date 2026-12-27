@@ -53,9 +53,9 @@ const TONOS_REGLA: Record<TonoComunicado, string> = {
 const EMOJIS_REGLA: Record<NivelEmojisComunicado, string> = {
   sin: 'Nivel de emojis: SIN EMOJIS. No uses ningún emoji en ningún campo.',
   sutil:
-    'Nivel de emojis: SUTIL. Usa como máximo 4 emojis en todo el mensaje (la app agrega uno más al reemplazar {{participantes}}), máximo uno por línea, sin repetir y sin cadenas. Elige emojis claros y actuales según el contexto: 📅 fecha, ⏰ hora, 📍 lugar, 🎭 teatro/ensayo, 🎬 cine, 🎶 música, 🙏 cierre. Nada infantil, nada de caritas llorando, fueguitos ni corazones repetidos.',
+    'Nivel de emojis: SUTIL. Usa como máximo 4 emojis en todo el mensaje, máximo uno por línea, sin repetir y sin cadenas. Elige emojis claros y actuales según el contexto: 📅 fecha, ⏰ hora, 📍 lugar, 🎭 teatro/ensayo, 🎬 cine, 🎶 música, 🙏 cierre. Nada infantil, nada de caritas llorando, fueguitos ni corazones repetidos.',
   gracia:
-    'Nivel de emojis: CON GRACIA. Usa entre 4 y 6 emojis en todo el mensaje (la app agrega uno más al reemplazar {{participantes}}), máximo uno por línea, sin repetir y sin cadenas. Elige emojis claros y actuales según el contexto (🎭 📅 ⏰ 📍 🎬 🎶 ✨ 🙏). Nada infantil ni cursi.',
+    'Nivel de emojis: CON GRACIA. Usa entre 4 y 6 emojis en todo el mensaje, máximo uno por línea, sin repetir y sin cadenas. Elige emojis claros y actuales según el contexto (🎭 📅 ⏰ 📍 🎬 🎶 ✨ 🙏). Nada infantil ni cursi.',
 };
 
 const MESES = [
@@ -431,7 +431,8 @@ export class AsistenteIaService {
       'Eres el asistente de redacción de la Sociedad de Jóvenes San Pablo en Dynameis.',
       'Mejora la redacción de un mensaje de WhatsApp sin cambiar el significado y sin inventar datos.',
       'Conserva todos los nombres, fechas, horas y lugares; no agregues datos nuevos.',
-      'Mantén el marcador {{participantes}} exactamente donde está, sin eliminarlo ni cambiarlo, y no pongas emojis en esa línea.',
+      'La mayoría de comunicados son generales y no llevan participantes: no inventes nombres ni agregues el marcador {{participantes}} si el mensaje actual no lo tiene.',
+      'Si el mensaje actual incluye el marcador {{participantes}}, mantenlo exactamente donde está, sin eliminarlo ni cambiarlo, y no pongas emojis en esa línea.',
       'Mantén el formato de WhatsApp (*negritas*).',
       TONOS_REGLA[tono],
       EMOJIS_REGLA[emojis],
@@ -470,8 +471,8 @@ REGLAS
 2. No inventes datos: fechas, horas, lugares, nombres, precios, requisitos ni actividades que no aparezcan en la idea. Si un dato no está, deja el campo correspondiente vacío ("") o redacta sin mencionarlo.
 3. Español neutro de Latinoamérica, trato de "tú". Sin diminutivos cursis, sin mayúsculas gritadas, sin signos repetidos (!!!, ???) ni frases hechas vacías.
 4. Los campos "titulo", "motivo", "fecha" y "lugar" son para el póster: texto limpio y SIN emojis. Límites: titulo hasta 70 caracteres, motivo hasta 220, fecha hasta 90, lugar hasta 90.
-5. "mensaje" es el texto completo para WhatsApp (máximo 900 caracteres) con formato de WhatsApp (*negritas*). Empieza con el título en *negrita* y una línea "Sociedad de Jóvenes San Pablo"; sigue con el motivo, luego los detalles (fecha y lugar si existen), después el marcador {{participantes}} en su propia línea y termina con un cierre breve y cálido. No escribas nombres de participantes ni pongas emojis en la línea de {{participantes}}: la app inserta ahí la lista real.
-6. Usa el marcador {{participantes}} exactamente así, con llaves dobles. Incluye en el mensaje la fecha y el lugar cuando existan.
+5. "mensaje" es el texto completo para WhatsApp (máximo 900 caracteres) con formato de WhatsApp (*negritas*). Empieza con el título en *negrita* y una línea "Sociedad de Jóvenes San Pablo"; sigue con el motivo, luego los detalles (fecha y lugar si existen) y termina con un cierre breve y cálido. Incluye la fecha y el lugar cuando existan.
+6. Casi todos los comunicados son GENERALES (sin participantes): no escribas nombres de participantes ni uses el marcador {{participantes}}. Solo si la idea pide explícitamente una lista de participantes en el afiche, incluye el marcador {{participantes}} exactamente así, con llaves dobles, en su propia línea, sin nombres inventados y sin emojis en esa línea; la app insertará ahí la lista real. No inventes participantes.
 7. ${TONOS_REGLA[tono]}
 8. ${EMOJIS_REGLA[emojis]}
 

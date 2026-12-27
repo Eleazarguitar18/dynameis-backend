@@ -3,14 +3,16 @@ import {
   Logger,
   OnModuleInit,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { MoreThanOrEqual, Repository } from 'typeorm';
 import { ComunicadoEnvio } from './entities/comunicado-envio.entity';
 import { ComunicadoEnvioDestino } from './entities/comunicado-envio-destino.entity';
 import { ComunicadoRendererService } from './comunicado-renderer.service';
 import { WhatsappService } from '../whatsapp/whatsapp.service';
 import { AppGateway } from '../../gateway/app.gateway';
 import { jidDesdeTelefono } from '../../common/utils/telefono.util';
+import { aplicarMarcadorParticipantes } from './comunicado-message.util';
 
 export interface ProgresoEnvioPayload {
   envio_id: number;
@@ -34,6 +36,33 @@ export class ComunicadoSenderService implements OnModuleInit {
   private readonly logger = new Logger(ComunicadoSenderService.name);
   private cola: Promise<void> = Promise.resolve();
 
+  /**
+   * Ritmo anti-bloqueo de WhatsApp: pausas aleatorias entre mensajes, pausa
+   * larga cada cierto lote y un límite diario de envíos. Todo es configurable
+   * por variables de entorno para poder ajustarlo sin tocar código.
+   */
+  private readonly pausaMinMs: number;
+  private readonly pausaMaxMs: number;
+  private readonly loteTamano: number;
+  private readonly pausaLoteMinMs: number;
+  private readonly pausaLoteMaxMs: number;
+  private readonly maxEnviosDia: number;
+
+  private leerNumero(
+    clave: string,
+    defecto: number,
+    minimo: number,
+    maximo: number,
+  ): number {
+    const raw = this.configService.get<string | number>(clave);
+    const valor =
+      typeof raw === 'number'
+        ? raw
+        : Number.parseInt(String(raw ?? '').trim(), 10);
+    if (!Number.isFinite(valor)) return defecto;
+    return Math.min(maximo, Math.max(minimo, Math.trunc(valor)));
+  }
+
   constructor(
     @InjectRepository(ComunicadoEnvio)
     private readonly envioRepo: Repository<ComunicadoEnvio>,
@@ -42,13 +71,52 @@ export class ComunicadoSenderService implements OnModuleInit {
     private readonly renderer: ComunicadoRendererService,
     private readonly whatsapp: WhatsappService,
     private readonly gateway: AppGateway,
-  ) {}
+    private readonly configService: ConfigService,
+  ) {
+    this.pausaMinMs = this.leerNumero(
+      'WHATSAPP_PAUSA_MIN_MS',
+      3500,
+      500,
+      600_000,
+    );
+    this.pausaMaxMs = Math.max(
+      this.pausaMinMs,
+      this.leerNumero('WHATSAPP_PAUSA_MAX_MS', 8000, 500, 600_000),
+    );
+    this.loteTamano = this.leerNumero('WHATSAPP_LOTE_TAMANO', 20, 1, 500);
+    this.pausaLoteMinMs = this.leerNumero(
+      'WHATSAPP_PAUSA_LOTE_MIN_MS',
+      20_000,
+      1_000,
+      3_600_000,
+    );
+    this.pausaLoteMaxMs = Math.max(
+      this.pausaLoteMinMs,
+      this.leerNumero(
+        'WHATSAPP_PAUSA_LOTE_MAX_MS',
+        35_000,
+        1_000,
+        3_600_000,
+      ),
+    );
+    this.maxEnviosDia = this.leerNumero(
+      'WHATSAPP_MAX_ENVIOS_DIA',
+      150,
+      0,
+      100_000,
+    );
+  }
 
   /**
    * Al arrancar: los envíos que quedaron "en_progreso" por un reinicio se
    * marcan como interrumpidos y los "pendiente" se vuelven a encolar.
    */
   async onModuleInit(): Promise<void> {
+    this.logger.log(
+      `Ritmo anti-bloqueo WhatsApp: pausa ${this.pausaMinMs}-${this.pausaMaxMs} ms entre mensajes, ` +
+        `pausa de ${this.pausaLoteMinMs}-${this.pausaLoteMaxMs} ms cada ${this.loteTamano} envíos, ` +
+        `límite diario ${this.maxEnviosDia > 0 ? this.maxEnviosDia : 'sin límite'}.`,
+    );
     try {
       const atascados = await this.envioRepo.find({
         where: { estado_envio: 'en_progreso' },
@@ -108,10 +176,22 @@ export class ComunicadoSenderService implements OnModuleInit {
     return new Promise((resolve) => setTimeout(resolve, ms));
   }
 
-  private pausaEntreEnvios(): number {
-    const min = 1200;
-    const max = 2600;
+  private aleatorio(min: number, max: number): number {
     return Math.floor(Math.random() * (max - min + 1)) + min;
+  }
+
+  private pausaEntreEnvios(): number {
+    return this.aleatorio(this.pausaMinMs, this.pausaMaxMs);
+  }
+
+  private pausaEntreLotes(): number {
+    return this.aleatorio(this.pausaLoteMinMs, this.pausaLoteMaxMs);
+  }
+
+  private inicioDelDia(): Date {
+    const inicio = new Date();
+    inicio.setHours(0, 0, 0, 0);
+    return inicio;
   }
 
   private emitirProgreso(
@@ -182,6 +262,7 @@ export class ComunicadoSenderService implements OnModuleInit {
         bg_mode: envio.comunicado.bg_mode,
         bg_custom: envio.comunicado.bg_custom,
         scrim: Number(envio.comunicado.scrim),
+        mostrar_iconos: envio.comunicado.mostrar_iconos !== false,
       });
       imagen = render.buffer;
     } catch (error) {
@@ -205,21 +286,47 @@ export class ComunicadoSenderService implements OnModuleInit {
       return;
     }
 
-    const caption = envio.comunicado?.mensaje ?? '';
+    const caption = aplicarMarcadorParticipantes(
+      envio.comunicado?.mensaje ?? '',
+      envio.comunicado?.participantes ?? [],
+    );
     const destinos = (envio.destinos ?? [])
       .slice()
       .sort((a, b) => a.orden - b.orden || a.id - b.id);
+
+    let enviadosHoy = await this.destinoRepo.count({
+      where: {
+        estado_destino: 'enviado',
+        enviado_en: MoreThanOrEqual(this.inicioDelDia()),
+      },
+    });
+    let intentosEnRacha = 0;
+    let motivoCorte: string | null = null;
 
     for (let i = 0; i < destinos.length; i++) {
       const destino = destinos[i];
       if (destino.estado_destino !== 'pendiente') continue;
 
-      try {
-        if (!this.whatsapp.estaConectado()) {
-          throw new Error(
-            'WhatsApp no está conectado. Vincula el número desde el panel de WhatsApp.',
-          );
+      if (!this.whatsapp.estaConectado()) {
+        motivoCorte =
+          'WhatsApp se desconectó durante el envío. Vuelve a conectar la cuenta y reintenta los destinos fallidos.';
+      } else if (this.maxEnviosDia > 0 && enviadosHoy >= this.maxEnviosDia) {
+        motivoCorte = `Se alcanzó el límite diario de ${this.maxEnviosDia} envíos para cuidar la cuenta de WhatsApp. Reintenta mañana los destinos pendientes.`;
+      }
+      if (motivoCorte) {
+        for (const restante of destinos.slice(i)) {
+          if (restante.estado_destino !== 'pendiente') continue;
+          restante.estado_destino = 'fallido';
+          restante.error = motivoCorte;
+          await this.destinoRepo.save(restante);
         }
+        this.recalcular(envio);
+        await this.envioRepo.save(envio);
+        this.emitirProgreso(envio);
+        break;
+      }
+
+      try {
         let jid: string | null = destino.jid;
         if (!jid) {
           if (!destino.telefono) {
@@ -232,11 +339,13 @@ export class ComunicadoSenderService implements OnModuleInit {
         destino.estado_destino = 'enviado';
         destino.error = null;
         destino.enviado_en = new Date();
+        enviadosHoy += 1;
       } catch (error) {
         destino.estado_destino = 'fallido';
         destino.error =
           error instanceof Error ? error.message : String(error);
       }
+      intentosEnRacha += 1;
       await this.destinoRepo.save(destino);
 
       this.recalcular(envio);
@@ -246,8 +355,14 @@ export class ComunicadoSenderService implements OnModuleInit {
       const quedanPendientes = destinos
         .slice(i + 1)
         .some((d) => d.estado_destino === 'pendiente');
-      if (quedanPendientes && destino.estado_destino === 'enviado') {
-        await this.delay(this.pausaEntreEnvios());
+      if (quedanPendientes) {
+        // Esperamos también tras un fallo para no ráfaguear intentos.
+        if (intentosEnRacha >= this.loteTamano) {
+          intentosEnRacha = 0;
+          await this.delay(this.pausaEntreLotes());
+        } else {
+          await this.delay(this.pausaEntreEnvios());
+        }
       }
     }
 
@@ -257,8 +372,11 @@ export class ComunicadoSenderService implements OnModuleInit {
         envio.enviados > 0 ? 'completado_con_errores' : 'fallido';
       envio.error =
         envio.enviados > 0
-          ? `${envio.fallidos} de ${envio.total} envíos fallaron. Puedes reintentarlos.`
-          : 'No se pudo enviar ningún mensaje. Revisa la conexión de WhatsApp y reintenta.';
+          ? motivoCorte
+            ? `${envio.fallidos} de ${envio.total} envíos fallaron. ${motivoCorte}`
+            : `${envio.fallidos} de ${envio.total} envíos fallaron. Puedes reintentarlos.`
+          : (motivoCorte ??
+            'No se pudo enviar ningún mensaje. Revisa la conexión de WhatsApp y reintenta.');
     } else {
       envio.estado_envio = 'completado';
       envio.error = null;

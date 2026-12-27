@@ -15,7 +15,10 @@ import { Joven } from '../jovenes/entities/joven.entity';
 import { AppGateway } from '../../gateway/app.gateway';
 import { ComunicadoRendererService } from './comunicado-renderer.service';
 import { ComunicadoSenderService } from './comunicado-sender.service';
-import { generarMensajeComunicado } from './comunicado-message.util';
+import {
+  aplicarMarcadorParticipantes,
+  generarMensajeComunicado,
+} from './comunicado-message.util';
 import {
   CreateComunicadoDto,
   EnviarComunicadoDto,
@@ -200,15 +203,15 @@ export class ComunicadosService {
     const bgMode = dto.bg_mode ?? 'poster';
     const bgCustom =
       bgMode === 'custom' && dto.bg_custom ? dto.bg_custom : null;
-    const mensaje =
-      dto.mensaje?.trim() ||
-      this.mensajeGenerado({
-        titulo,
-        motivo,
-        fecha_texto,
-        lugar,
-        participantes,
-      });
+    const mensaje = dto.mensaje?.trim()
+      ? aplicarMarcadorParticipantes(dto.mensaje.trim(), participantes)
+      : this.mensajeGenerado({
+          titulo,
+          motivo,
+          fecha_texto,
+          lugar,
+          participantes,
+        });
 
     const qr = this.dataSource.createQueryRunner();
     await qr.connect();
@@ -294,7 +297,7 @@ export class ComunicadosService {
 
     const mensaje =
       dto.mensaje !== undefined && dto.mensaje.trim().length > 0
-        ? dto.mensaje.trim()
+        ? aplicarMarcadorParticipantes(dto.mensaje.trim(), participantes)
         : this.mensajeGenerado({
             titulo,
             motivo,
@@ -362,15 +365,15 @@ export class ComunicadosService {
       width: result.width,
       height: result.height,
       filename: result.filename,
-      mensaje:
-        dto.mensaje?.trim() ||
-        this.mensajeGenerado({
-          titulo,
-          motivo: dto.motivo ?? null,
-          fecha_texto: dto.fecha_texto ?? null,
-          lugar: dto.lugar ?? null,
-          participantes,
-        }),
+      mensaje: dto.mensaje?.trim()
+        ? aplicarMarcadorParticipantes(dto.mensaje.trim(), participantes)
+        : this.mensajeGenerado({
+            titulo,
+            motivo: dto.motivo ?? null,
+            fecha_texto: dto.fecha_texto ?? null,
+            lugar: dto.lugar ?? null,
+            participantes,
+          }),
       generated_message: result.mensaje,
     };
   }
@@ -623,7 +626,7 @@ export class ComunicadosService {
       }
       if (!ids.length) {
         throw new BadRequestException(
-          'El comunicado no tiene participantes vinculados a jóvenes del registro. Agrega participantes desde Jóvenes o usa el envío de prueba.',
+          'Selecciona al menos un joven del registro como destinatario del comunicado.',
         );
       }
       const jovenes = await this.jovenRepo.find({
