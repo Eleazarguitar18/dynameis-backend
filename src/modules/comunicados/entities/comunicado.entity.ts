@@ -40,6 +40,10 @@ export class Comunicado extends BaseEntityAudit {
   @Column({ type: 'double precision', default: 0.62 })
   scrim: number;
 
+  /** Muestra iconos dorados de calendario, lugar y participantes en el póster. */
+  @Column({ type: 'boolean', default: true })
+  mostrar_iconos: boolean;
+
   @OneToMany(() => ComunicadoParticipante, (p) => p.comunicado, {
     cascade: true,
   })
