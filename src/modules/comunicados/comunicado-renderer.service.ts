@@ -26,6 +26,7 @@ export interface RenderComunicadoInput {
   bg_mode?: string | null;
   bg_custom?: string | null;
   scrim?: number | null;
+  mostrar_iconos?: boolean | null;
 }
 
 export interface RenderComunicadoResult {
@@ -152,6 +153,10 @@ class PosterCanvas {
     return Math.min(1, Math.max(0, v));
   }
 
+  private get mostrarIconos(): boolean {
+    return this.input.mostrar_iconos !== false;
+  }
+
   private bodyRgbAt(y: number): [number, number, number] {
     const t = Math.min(1, Math.max(0, (y - BODY_Y0) / (this.height - BODY_Y0)));
     let a = BODY_STOPS[0];
@@ -216,6 +221,124 @@ class PosterCanvas {
     } else {
       ctx.fillStyle = fill;
       ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  private drawLineIcon(
+    kind: 'fecha' | 'lugar' | 'participantes',
+    cx: number,
+    cy: number,
+    size: number,
+  ): void {
+    const ctx = this.ctx;
+    const s = size / 28;
+    ctx.save();
+    ctx.strokeStyle = GOLD;
+    ctx.lineWidth = Math.max(2, 2.4 * s);
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    if (kind === 'fecha') {
+      const w = 24 * s;
+      const h = 22 * s;
+      const x = cx - w / 2;
+      const y = cy - h / 2;
+      this.roundRectPath(x, y, w, h, 4.5 * s);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(x, y + 7 * s);
+      ctx.lineTo(x + w, y + 7 * s);
+      ctx.moveTo(x + 6.5 * s, y - 2.5 * s);
+      ctx.lineTo(x + 6.5 * s, y + 3 * s);
+      ctx.moveTo(x + w - 6.5 * s, y - 2.5 * s);
+      ctx.lineTo(x + w - 6.5 * s, y + 3 * s);
+      ctx.stroke();
+      ctx.beginPath();
+      for (const dx of [6.5, 12, 17.5]) {
+        for (const dy of [11.5, 16.5]) {
+          ctx.moveTo(x + dx * s + 1.2 * s, y + dy * s);
+          ctx.arc(x + dx * s, y + dy * s, 1.2 * s, 0, Math.PI * 2);
+        }
+      }
+      ctx.fillStyle = GOLD;
+      ctx.fill();
+    } else if (kind === 'lugar') {
+      ctx.beginPath();
+      ctx.moveTo(cx, cy + 13 * s);
+      ctx.bezierCurveTo(
+        cx - 2 * s,
+        cy + 9 * s,
+        cx - 10 * s,
+        cy + 3.5 * s,
+        cx - 10 * s,
+        cy - 3 * s,
+      );
+      ctx.bezierCurveTo(
+        cx - 10 * s,
+        cy - 9.5 * s,
+        cx - 5.5 * s,
+        cy - 13 * s,
+        cx,
+        cy - 13 * s,
+      );
+      ctx.bezierCurveTo(
+        cx + 5.5 * s,
+        cy - 13 * s,
+        cx + 10 * s,
+        cy - 9.5 * s,
+        cx + 10 * s,
+        cy - 3 * s,
+      );
+      ctx.bezierCurveTo(
+        cx + 10 * s,
+        cy + 3.5 * s,
+        cx + 2 * s,
+        cy + 9 * s,
+        cx,
+        cy + 13 * s,
+      );
+      ctx.closePath();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(cx, cy - 3 * s, 3.6 * s, 0, Math.PI * 2);
+      ctx.stroke();
+    } else {
+      ctx.beginPath();
+      ctx.arc(cx - 5.2 * s, cy - 5.5 * s, 4.2 * s, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(cx + 5.2 * s, cy - 5.5 * s, 4.2 * s, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(cx - 13 * s, cy + 11 * s);
+      ctx.bezierCurveTo(
+        cx - 13 * s,
+        cy + 3.5 * s,
+        cx - 9.5 * s,
+        cy + 0.5 * s,
+        cx - 5 * s,
+        cy + 0.5 * s,
+      );
+      ctx.bezierCurveTo(
+        cx - 0.5 * s,
+        cy + 0.5 * s,
+        cx + 3 * s,
+        cy + 3.5 * s,
+        cx + 3 * s,
+        cy + 11 * s,
+      );
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(cx + 6 * s, cy + 0.8 * s);
+      ctx.bezierCurveTo(
+        cx + 10 * s,
+        cy + 1.2 * s,
+        cx + 13 * s,
+        cy + 4 * s,
+        cx + 13 * s,
+        cy + 11 * s,
+      );
+      ctx.stroke();
     }
     ctx.restore();
   }
@@ -703,7 +826,10 @@ class PosterCanvas {
   private drawDetailsBlock(fits: FitPlainResult[], top: number): void {
     const ctx = this.ctx;
     let y = top;
-    fits.forEach((fit) => {
+    const kinds: Array<'fecha' | 'lugar'> = [];
+    if (this.input.fecha_texto?.trim()) kinds.push('fecha');
+    if (this.input.lugar?.trim()) kinds.push('lugar');
+    fits.forEach((fit, index) => {
       ctx.save();
       ctx.font = fit.font;
       ctx.textAlign = 'center';
@@ -713,7 +839,22 @@ class PosterCanvas {
         ctx.fillText(line, W / 2, y + fit.size + i * fit.lineHeight, 860);
       });
       const firstW = ctx.measureText(fit.lines[0] ?? '').width;
-      this.drawDiamond(W / 2 - firstW / 2 - 18, y + fit.size * 0.62, 6, GOLD, true);
+      if (this.mostrarIconos) {
+        this.drawLineIcon(
+          kinds[index] ?? 'fecha',
+          W / 2 - firstW / 2 - 25,
+          y + fit.size * 0.52,
+          27,
+        );
+      } else {
+        this.drawDiamond(
+          W / 2 - firstW / 2 - 18,
+          y + fit.size * 0.62,
+          6,
+          GOLD,
+          true,
+        );
+      }
       ctx.restore();
       y += fit.height + 6;
     });
@@ -734,12 +875,16 @@ class PosterCanvas {
     const gap = 26;
     ctx.strokeStyle = 'rgba(233,198,124,.5)';
     ctx.lineWidth = 1.8;
+    const lineInicio = this.mostrarIconos ? MARGIN + 46 : MARGIN + 14;
     ctx.beginPath();
-    ctx.moveTo(MARGIN + 14, midY);
+    ctx.moveTo(lineInicio, midY);
     ctx.lineTo(W / 2 - tw / 2 - gap, midY);
     ctx.moveTo(W / 2 + tw / 2 + gap, midY);
     ctx.lineTo(W - MARGIN - 14, midY);
     ctx.stroke();
+    if (this.mostrarIconos) {
+      this.drawLineIcon('participantes', MARGIN + 25, midY, 25);
+    }
     this.drawDiamond(
       W / 2 - tw / 2 - gap,
       midY,

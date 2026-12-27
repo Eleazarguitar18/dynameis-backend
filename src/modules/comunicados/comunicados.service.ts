@@ -115,6 +115,7 @@ export class ComunicadosService {
       ...(incluirBg ? { bg_custom: c.bg_custom } : {}),
       tiene_bg_custom: Boolean(c.bg_custom),
       scrim: Number(c.scrim),
+      mostrar_iconos: c.mostrar_iconos !== false,
       participantes,
       estado: c.estado,
       created_at: c.created_at,
@@ -223,6 +224,7 @@ export class ComunicadosService {
         bg_mode: bgMode,
         bg_custom: bgCustom,
         scrim: dto.scrim ?? 0.62,
+        mostrar_iconos: dto.mostrar_iconos ?? true,
         estado: true,
         id_user_create: userId,
         id_user_update: null,
@@ -271,6 +273,10 @@ export class ComunicadosService {
       dto.bg_custom !== undefined ? dto.bg_custom || null : actual.bg_custom;
     if (bg_mode !== 'custom') bg_custom = null;
     const scrim = dto.scrim !== undefined ? dto.scrim : Number(actual.scrim);
+    const mostrar_iconos =
+      dto.mostrar_iconos !== undefined
+        ? dto.mostrar_iconos
+        : actual.mostrar_iconos !== false;
 
     const participantes =
       dto.participantes !== undefined
@@ -309,6 +315,7 @@ export class ComunicadosService {
       actual.bg_mode = bg_mode;
       actual.bg_custom = bg_custom;
       actual.scrim = scrim;
+      actual.mostrar_iconos = mostrar_iconos;
       actual.id_user_update = userId;
       await qr.manager.save(actual);
       if (dto.participantes !== undefined) {
@@ -347,6 +354,7 @@ export class ComunicadosService {
       bg_mode: dto.bg_mode ?? 'poster',
       bg_custom: dto.bg_custom ?? null,
       scrim: dto.scrim ?? 0.62,
+      mostrar_iconos: dto.mostrar_iconos ?? true,
     });
     return {
       data_url: `data:image/png;base64,${result.buffer.toString('base64')}`,
@@ -384,6 +392,7 @@ export class ComunicadosService {
       bg_mode: c.bg_mode,
       bg_custom: c.bg_custom,
       scrim: Number(c.scrim),
+      mostrar_iconos: c.mostrar_iconos !== false,
     });
   }
 

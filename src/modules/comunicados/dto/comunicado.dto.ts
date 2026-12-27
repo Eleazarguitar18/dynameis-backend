@@ -98,6 +98,14 @@ export class CreateComunicadoDto {
   @Max(1)
   scrim?: number;
 
+  @ApiPropertyOptional({
+    default: true,
+    description: 'Muestra iconos dorados de calendario, lugar y participantes en el póster.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  mostrar_iconos?: boolean;
+
   @ApiPropertyOptional({ type: [ParticipanteComunicadoDto] })
   @IsOptional()
   @IsArray()

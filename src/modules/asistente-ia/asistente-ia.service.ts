@@ -1,4 +1,12 @@
-import { Injectable, Logger } from '@nestjs/common';
+import {
+  BadGatewayException,
+  GatewayTimeoutException,
+  HttpException,
+  HttpStatus,
+  Injectable,
+  Logger,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { ConfigService } from '@nestjs/config';
 import { Repository } from 'typeorm';
@@ -7,6 +15,48 @@ import { Comunicado } from '../comunicados/entities/comunicado.entity';
 import { ComunicadoEnvio } from '../comunicados/entities/comunicado-envio.entity';
 import { edadDesdeFecha } from '../../common/utils/fecha.util';
 import { normalizarTelefonoBolivia } from '../../common/utils/telefono.util';
+import {
+  MejorarMensajeDto,
+  MejorarMotivoDto,
+  PropuestaComunicadoIa,
+  RedactarComunicadoDto,
+} from './dto/comunicado-ia.dto';
+import type {
+  NivelEmojisComunicado,
+  TonoComunicado,
+} from './dto/comunicado-ia.dto';
+
+const IA_TITULO_MAX = 70;
+const IA_MOTIVO_MAX = 220;
+const IA_FECHA_MAX = 90;
+const IA_LUGAR_MAX = 90;
+const IA_MENSAJE_MAX = 1500;
+const IA_MODELOS_PREFERIDOS = [
+  'openai/gpt-oss-120b',
+  'qwen/qwen3.8-27b',
+  'openai/gpt-oss-20b',
+  'llama-3.3-70b-versatile',
+  'meta-llama/llama-4-scout-17b-16e-instruct',
+  'llama-3.1-8b-instant',
+  'allam-2-7b',
+];
+const IA_EMOJI_RE =
+  /(?:\p{Extended_Pictographic}(?:\uFE0F|\uFE0E)?(?:\u200D\p{Extended_Pictographic}(?:\uFE0F|\uFE0E)?)*)/gu;
+const TONOS_REGLA: Record<TonoComunicado, string> = {
+  cercano:
+    'Tono cercano y juvenil: cálido, directo y natural, como un mensaje de amigos del grupo; puedes usar alguna exclamación moderada, sin bromas forzadas.',
+  formal:
+    'Tono formal y respetuoso: claro, sobrio e institucional; sin coloquialismos ni bromas. Si el nivel de emojis no es "sin", limita los emojis a los funcionales (📅, 📍, 🙏).',
+  entusiasta:
+    'Tono entusiasta y motivador: energía positiva y alegre, sin exagerar ni sonar publicitario.',
+};
+const EMOJIS_REGLA: Record<NivelEmojisComunicado, string> = {
+  sin: 'Nivel de emojis: SIN EMOJIS. No uses ningún emoji en ningún campo.',
+  sutil:
+    'Nivel de emojis: SUTIL. Usa como máximo 4 emojis en todo el mensaje (la app agrega uno más al reemplazar {{participantes}}), máximo uno por línea, sin repetir y sin cadenas. Elige emojis claros y actuales según el contexto: 📅 fecha, ⏰ hora, 📍 lugar, 🎭 teatro/ensayo, 🎬 cine, 🎶 música, 🙏 cierre. Nada infantil, nada de caritas llorando, fueguitos ni corazones repetidos.',
+  gracia:
+    'Nivel de emojis: CON GRACIA. Usa entre 4 y 6 emojis en todo el mensaje (la app agrega uno más al reemplazar {{participantes}}), máximo uno por línea, sin repetir y sin cadenas. Elige emojis claros y actuales según el contexto (🎭 📅 ⏰ 📍 🎬 🎶 ✨ 🙏). Nada infantil ni cursi.',
+};
 
 const MESES = [
   'enero',
@@ -52,6 +102,7 @@ export interface ResumenPablo {
 @Injectable()
 export class AsistenteIaService {
   private readonly logger = new Logger(AsistenteIaService.name);
+  private modeloResuelto: string | null = null;
 
   constructor(
     @InjectRepository(Joven)
@@ -81,6 +132,15 @@ export class AsistenteIaService {
     );
   }
 
+  private get groqBaseUrl(): string {
+    const base = this.groqUrl.replace(/\/chat\/completions\/?$/i, '');
+    return (base || 'https://api.groq.com/openai/v1').replace(/\/+$/, '');
+  }
+
+  private get modeloEfectivo(): string {
+    return this.modeloResuelto || this.modelo;
+  }
+
   private numerosAutorizados(): string[] {
     const raw = this.configService.get<string>(
       'PABLO_NUMEROS_AUTORIZADOS',
@@ -105,7 +165,7 @@ export class AsistenteIaService {
       habilitado: true,
       canal: 'WhatsApp',
       groq_configurado: groq,
-      modelo: groq ? this.modelo : 'reglas deterministas',
+      modelo: groq ? this.modeloEfectivo : 'reglas deterministas',
       numeros_autorizados: autorizados.map((n) => this.enmascarar(n)),
       total_numeros_autorizados: autorizados.length,
       alcance:
@@ -300,6 +360,398 @@ export class AsistenteIaService {
     ].join('\n');
   }
 
+  /* =========================================================
+     ASISTENTE DE REDACCIÓN DE COMUNICADOS (GROQ)
+  ========================================================= */
+
+  async redactarComunicado(dto: RedactarComunicadoDto) {
+    const tono: TonoComunicado = dto.tono ?? 'cercano';
+    const emojis: NivelEmojisComunicado = dto.emojis ?? 'sutil';
+    const contenido = await this.groqJson([
+      { role: 'system', content: this.promptSistemaComunicado(tono, emojis) },
+      { role: 'user', content: this.promptUsuarioIdea(dto.idea.trim()) },
+    ]);
+    const data = this.parsearJsonIa(contenido);
+    const crudas = Array.isArray(data)
+      ? data
+      : data &&
+          typeof data === 'object' &&
+          Array.isArray((data as { propuestas?: unknown }).propuestas)
+        ? (data as { propuestas: unknown[] }).propuestas
+        : [];
+    const propuestas = crudas
+      .map((p) => this.normalizarPropuesta(p, emojis))
+      .filter((p): p is PropuestaComunicadoIa => p !== null)
+      .slice(0, 2);
+    if (!propuestas.length) {
+      throw new BadGatewayException(
+        'La IA no devolvió propuestas utilizables. Inténtalo de nuevo.',
+      );
+    }
+    return { propuestas };
+  }
+
+  async mejorarMotivo(dto: MejorarMotivoDto) {
+    const tono: TonoComunicado = dto.tono ?? 'cercano';
+    const system = [
+      'Eres el asistente de redacción de la Sociedad de Jóvenes San Pablo en Dynameis.',
+      'Reescribe el "motivo" de un comunicado para que sea claro, correcto y atractivo, sin cambiar datos ni inventar nada.',
+      'Este campo es para el póster: sin emojis. Máximo 220 caracteres.',
+      TONOS_REGLA[tono],
+      'Responde solo con JSON válido: {"motivo":"..."}',
+    ].join('\n');
+    const user = [
+      `Título: ${dto.titulo?.trim() || '(sin título)'}`,
+      `Fecha: ${dto.fecha_texto?.trim() || '(sin fecha)'}`,
+      `Lugar: ${dto.lugar?.trim() || '(sin lugar)'}`,
+      `Motivo actual:\n"""${dto.motivo.trim()}"""`,
+      'Mejora la redacción del motivo.',
+    ].join('\n');
+    const contenido = await this.groqJson([
+      { role: 'system', content: system },
+      { role: 'user', content: user },
+    ]);
+    const data = this.parsearJsonIa(contenido) as { motivo?: unknown } | null;
+    const motivo = this.limitarTexto(
+      this.sinEmojis(data?.motivo),
+      IA_MOTIVO_MAX,
+    );
+    if (!motivo) {
+      throw new BadGatewayException(
+        'La IA no devolvió un motivo válido. Inténtalo de nuevo.',
+      );
+    }
+    return { motivo };
+  }
+
+  async mejorarMensaje(dto: MejorarMensajeDto) {
+    const tono: TonoComunicado = dto.tono ?? 'cercano';
+    const emojis: NivelEmojisComunicado = dto.emojis ?? 'sutil';
+    const system = [
+      'Eres el asistente de redacción de la Sociedad de Jóvenes San Pablo en Dynameis.',
+      'Mejora la redacción de un mensaje de WhatsApp sin cambiar el significado y sin inventar datos.',
+      'Conserva todos los nombres, fechas, horas y lugares; no agregues datos nuevos.',
+      'Mantén el marcador {{participantes}} exactamente donde está, sin eliminarlo ni cambiarlo, y no pongas emojis en esa línea.',
+      'Mantén el formato de WhatsApp (*negritas*).',
+      TONOS_REGLA[tono],
+      EMOJIS_REGLA[emojis],
+      'Responde solo con JSON válido: {"mensaje":"..."}',
+    ].join('\n');
+    const user = [
+      `Título: ${dto.titulo?.trim() || '(sin título)'}`,
+      `Mensaje actual:\n"""${dto.mensaje.trim()}"""`,
+      'Mejora la redacción del mensaje.',
+    ].join('\n');
+    const contenido = await this.groqJson([
+      { role: 'system', content: system },
+      { role: 'user', content: user },
+    ]);
+    const data = this.parsearJsonIa(contenido) as { mensaje?: unknown } | null;
+    let mensaje = this.limitarEmojisMensaje(data?.mensaje, emojis);
+    if (mensaje.length > IA_MENSAJE_MAX) {
+      mensaje = mensaje.slice(0, IA_MENSAJE_MAX).trim();
+    }
+    if (!mensaje) {
+      throw new BadGatewayException(
+        'La IA no devolvió un mensaje válido. Inténtalo de nuevo.',
+      );
+    }
+    return { mensaje };
+  }
+
+  private promptSistemaComunicado(
+    tono: TonoComunicado,
+    emojis: NivelEmojisComunicado,
+  ): string {
+    return `Eres el asistente de redacción de la Sociedad de Jóvenes San Pablo en Dynameis. Convierte una idea en bruto en un comunicado claro, bien escrito y listo para el póster y WhatsApp.
+
+REGLAS
+1. Corrige ortografía, tildes y puntuación; mejora claridad, orden y ritmo sin cambiar el significado.
+2. No inventes datos: fechas, horas, lugares, nombres, precios, requisitos ni actividades que no aparezcan en la idea. Si un dato no está, deja el campo correspondiente vacío ("") o redacta sin mencionarlo.
+3. Español neutro de Latinoamérica, trato de "tú". Sin diminutivos cursis, sin mayúsculas gritadas, sin signos repetidos (!!!, ???) ni frases hechas vacías.
+4. Los campos "titulo", "motivo", "fecha" y "lugar" son para el póster: texto limpio y SIN emojis. Límites: titulo hasta 70 caracteres, motivo hasta 220, fecha hasta 90, lugar hasta 90.
+5. "mensaje" es el texto completo para WhatsApp (máximo 900 caracteres) con formato de WhatsApp (*negritas*). Empieza con el título en *negrita* y una línea "Sociedad de Jóvenes San Pablo"; sigue con el motivo, luego los detalles (fecha y lugar si existen), después el marcador {{participantes}} en su propia línea y termina con un cierre breve y cálido. No escribas nombres de participantes ni pongas emojis en la línea de {{participantes}}: la app inserta ahí la lista real.
+6. Usa el marcador {{participantes}} exactamente así, con llaves dobles. Incluye en el mensaje la fecha y el lugar cuando existan.
+7. ${TONOS_REGLA[tono]}
+8. ${EMOJIS_REGLA[emojis]}
+
+FORMATO DE RESPUESTA
+Responde ÚNICAMENTE con un objeto JSON válido, sin markdown ni explicaciones, con esta forma exacta:
+{"propuestas":[{"titulo":"...","motivo":"...","fecha":"...","lugar":"...","mensaje":"..."},{"titulo":"...","motivo":"...","fecha":"...","lugar":"...","mensaje":"..."}]}
+Genera exactamente 2 propuestas distintas entre sí en enfoque y redacción.`;
+  }
+
+  private promptUsuarioIdea(idea: string): string {
+    const hoy = new Date().toLocaleDateString('es-ES', {
+      weekday: 'long',
+      day: 'numeric',
+      month: 'long',
+      year: 'numeric',
+      timeZone: 'America/La_Paz',
+    });
+    return `Hoy es ${hoy}.\n\nIdea del usuario (en bruto):\n"""\n${idea}\n"""\n\nRedacta el comunicado a partir de esta idea. Si menciona fechas relativas (por ejemplo "este sábado"), resuélvelas tomando como referencia la fecha de hoy. Genera 2 propuestas.`;
+  }
+
+  private normalizarPropuesta(
+    raw: unknown,
+    emojis: NivelEmojisComunicado,
+  ): PropuestaComunicadoIa | null {
+    if (!raw || typeof raw !== 'object') return null;
+    const r = raw as Record<string, unknown>;
+    const titulo = this.limitarTexto(
+      this.sinEmojis(r.titulo),
+      IA_TITULO_MAX,
+    );
+    const motivo = this.limitarTexto(
+      this.sinEmojis(r.motivo),
+      IA_MOTIVO_MAX,
+    );
+    const fecha = this.limitarTexto(
+      this.sinEmojis(r.fecha ?? r.fecha_texto),
+      IA_FECHA_MAX,
+    );
+    const lugar = this.limitarTexto(this.sinEmojis(r.lugar), IA_LUGAR_MAX);
+    let mensaje = this.limitarEmojisMensaje(r.mensaje, emojis);
+    if (mensaje.length > IA_MENSAJE_MAX) {
+      mensaje = mensaje.slice(0, IA_MENSAJE_MAX).trim();
+    }
+    if (!titulo || !mensaje) return null;
+    return { titulo, motivo, fecha, lugar, mensaje };
+  }
+
+  private sinEmojis(texto: unknown): string {
+    return String(texto ?? '')
+      .replace(IA_EMOJI_RE, '')
+      .replace(/[ \t]{2,}/g, ' ')
+      .replace(/\n[ \t]+/g, '\n')
+      .replace(/[ \t]+\n/g, '\n')
+      .trim();
+  }
+
+  private limitarTexto(texto: unknown, max: number): string {
+    let s = String(texto ?? '')
+      .replace(/\s+/g, ' ')
+      .replace(/([!?])\1+/g, '$1')
+      .trim();
+    if (s.length <= max) return s;
+    const corte = s.slice(0, max - 1);
+    const espacio = corte.lastIndexOf(' ');
+    s =
+      (espacio > max * 0.55 ? corte.slice(0, espacio) : corte).trimEnd() +
+      '…';
+    return s.length <= max ? s : s.slice(0, max);
+  }
+
+  private limitarEmojisMensaje(
+    texto: unknown,
+    nivel: NivelEmojisComunicado,
+  ): string {
+    let out = String(texto ?? '');
+    if (nivel === 'sin') {
+      out = out.replace(IA_EMOJI_RE, '');
+    } else {
+      const max = nivel === 'sutil' ? 4 : 7;
+      const vistos = new Set<string>();
+      let count = 0;
+      out = out.replace(IA_EMOJI_RE, (m) => {
+        if (count >= max || vistos.has(m)) return '';
+        vistos.add(m);
+        count += 1;
+        return m;
+      });
+    }
+    return out
+      .replace(/[ \t]{2,}/g, ' ')
+      .replace(/\n[ \t]+/g, '\n')
+      .replace(/[ \t]+\n/g, '\n')
+      .replace(/[ \t]+([.,;:!?])/g, '$1')
+      .replace(/([!?])\1+/g, '$1')
+      .trim();
+  }
+
+  private async peticionGroq(
+    payload: Record<string, unknown>,
+    apiKey: string,
+  ): Promise<Response> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 45000);
+    try {
+      return await fetch(this.groqUrl, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(payload),
+        signal: controller.signal,
+      });
+    } catch (error) {
+      if (error instanceof Error && error.name === 'AbortError') {
+        throw new GatewayTimeoutException(
+          'La IA tardó demasiado en responder. Inténtalo de nuevo.',
+        );
+      }
+      throw new ServiceUnavailableException(
+        'No se pudo conectar con Groq. Revisa la conexión del servidor e inténtalo de nuevo.',
+      );
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private async groqJson(
+    messages: Array<{ role: 'system' | 'user'; content: string }>,
+  ): Promise<string> {
+    const key = this.groqKey;
+    if (!key) {
+      throw new ServiceUnavailableException(
+        'La IA no está configurada en el servidor (falta GROQ_API_KEY).',
+      );
+    }
+    const armarPayload = (modelo: string, conJson: boolean) => {
+      const payload: Record<string, unknown> = {
+        model: modelo,
+        messages,
+        temperature: 0.65,
+        max_completion_tokens: 3200,
+      };
+      if (/gpt-oss/i.test(modelo)) payload.reasoning_effort = 'low';
+      if (conJson) payload.response_format = { type: 'json_object' };
+      return payload;
+    };
+    let modelo = this.modeloEfectivo;
+    let response = await this.peticionGroq(armarPayload(modelo, true), key);
+    if (response.status === 400 || response.status === 404) {
+      const detalle = await response
+        .clone()
+        .text()
+        .catch(() => '');
+      const problemaJson = /response_format|json_object|json mode/i.test(
+        detalle,
+      );
+      const problemaModelo =
+        !problemaJson &&
+        /model|decommission|not found|does not exist/i.test(detalle);
+      if (problemaJson) {
+        response = await this.peticionGroq(armarPayload(modelo, false), key);
+      } else if (problemaModelo) {
+        const siguiente = await this.buscarModeloDisponible(modelo, key);
+        if (!siguiente) {
+          throw new BadGatewayException(
+            'El modelo configurado de Groq no está disponible. Revisa GROQ_MODEL en el servidor.',
+          );
+        }
+        this.logger.warn(
+          `Modelo Groq "${modelo}" no disponible; usando "${siguiente}".`,
+        );
+        modelo = siguiente;
+        this.modeloResuelto = siguiente;
+        response = await this.peticionGroq(armarPayload(modelo, false), key);
+      }
+    }
+    if (!response.ok) {
+      await response.text().catch(() => '');
+      if (response.status === 401 || response.status === 403) {
+        throw new BadGatewayException(
+          'La clave de Groq configurada no es válida o no tiene permisos.',
+        );
+      }
+      if (response.status === 429) {
+        throw new HttpException(
+          'Groq alcanzó el límite de peticiones por ahora. Espera unos segundos e inténtalo de nuevo.',
+          HttpStatus.TOO_MANY_REQUESTS,
+        );
+      }
+      if (response.status === 404) {
+        throw new BadGatewayException(
+          'El modelo configurado de Groq no está disponible. Revisa GROQ_MODEL en el servidor.',
+        );
+      }
+      if (response.status >= 500) {
+        throw new ServiceUnavailableException(
+          'Groq no está disponible en este momento. Inténtalo de nuevo en minutos.',
+        );
+      }
+      if (response.status === 400) {
+        throw new BadGatewayException(
+          'Groq rechazó la solicitud. Revisa la configuración de la IA en el servidor.',
+        );
+      }
+      throw new BadGatewayException(
+        `Groq respondió con un error (${response.status}). Inténtalo de nuevo.`,
+      );
+    }
+    const data = (await response.json().catch(() => null)) as {
+      choices?: Array<{ message?: { content?: string } }>;
+    } | null;
+    const contenido = data?.choices?.[0]?.message?.content?.trim();
+    if (!contenido) {
+      throw new BadGatewayException(
+        'La IA no devolvió respuesta. Inténtalo de nuevo.',
+      );
+    }
+    return contenido;
+  }
+
+  private async buscarModeloDisponible(
+    actual: string,
+    key: string,
+  ): Promise<string | null> {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 15000);
+      try {
+        const res = await fetch(`${this.groqBaseUrl}/models`, {
+          headers: { Authorization: `Bearer ${key}` },
+          signal: controller.signal,
+        });
+        if (!res.ok) return null;
+        const data = (await res.json()) as {
+          data?: Array<{ id?: string; active?: boolean }>;
+        };
+        let ids = (data.data ?? [])
+          .filter((m) => m && typeof m.id === 'string' && m.active !== false)
+          .map((m) => m.id as string);
+        ids = ids.filter(
+          (id) =>
+            !/(whisper|tts|guard|embed|moderation|speech|audio|playai|orpheus|canopylabs)/i.test(
+              id,
+            ),
+        );
+        for (const preferido of IA_MODELOS_PREFERIDOS) {
+          if (preferido !== actual && ids.includes(preferido)) return preferido;
+        }
+        return ids.find((id) => id !== actual) ?? null;
+      } finally {
+        clearTimeout(timer);
+      }
+    } catch {
+      return null;
+    }
+  }
+
+  private parsearJsonIa(contenido: string): unknown {
+    let texto = String(contenido ?? '').trim();
+    texto = texto.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/i, '').trim();
+    try {
+      return JSON.parse(texto) as unknown;
+    } catch {
+      // Intentamos extraer el primer objeto JSON.
+    }
+    const inicio = texto.indexOf('{');
+    const fin = texto.lastIndexOf('}');
+    if (inicio !== -1 && fin > inicio) {
+      try {
+        return JSON.parse(texto.slice(inicio, fin + 1)) as unknown;
+      } catch {
+        // Formato inválido.
+      }
+    }
+    throw new BadGatewayException(
+      'La IA no devolvió un formato válido. Inténtalo de nuevo.',
+    );
+  }
+
   private async consultarGroq(
     pregunta: string,
     ctx: ContextoSanitizado,
@@ -327,7 +779,7 @@ export class AsistenteIaService {
             'Content-Type': 'application/json',
           },
           body: JSON.stringify({
-            model: this.modelo,
+            model: this.modeloEfectivo,
             messages: [
               { role: 'system', content: system },
               { role: 'user', content: pregunta },
