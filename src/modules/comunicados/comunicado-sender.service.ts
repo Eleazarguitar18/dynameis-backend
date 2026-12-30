@@ -75,33 +75,33 @@ export class ComunicadoSenderService implements OnModuleInit {
   ) {
     this.pausaMinMs = this.leerNumero(
       'WHATSAPP_PAUSA_MIN_MS',
-      3500,
-      500,
+      8000,
+      1000,
       600_000,
     );
     this.pausaMaxMs = Math.max(
       this.pausaMinMs,
-      this.leerNumero('WHATSAPP_PAUSA_MAX_MS', 8000, 500, 600_000),
+      this.leerNumero('WHATSAPP_PAUSA_MAX_MS', 15000, 1000, 600_000),
     );
-    this.loteTamano = this.leerNumero('WHATSAPP_LOTE_TAMANO', 20, 1, 500);
+    this.loteTamano = this.leerNumero('WHATSAPP_LOTE_TAMANO', 10, 1, 500);
     this.pausaLoteMinMs = this.leerNumero(
       'WHATSAPP_PAUSA_LOTE_MIN_MS',
-      20_000,
-      1_000,
+      30_000,
+      5_000,
       3_600_000,
     );
     this.pausaLoteMaxMs = Math.max(
       this.pausaLoteMinMs,
       this.leerNumero(
         'WHATSAPP_PAUSA_LOTE_MAX_MS',
-        35_000,
-        1_000,
+        60_000,
+        5_000,
         3_600_000,
       ),
     );
     this.maxEnviosDia = this.leerNumero(
       'WHATSAPP_MAX_ENVIOS_DIA',
-      150,
+      100,
       0,
       100_000,
     );
@@ -334,8 +334,7 @@ export class ComunicadoSenderService implements OnModuleInit {
           }
           jid = jidDesdeTelefono(destino.telefono);
         }
-        const esGrupo = jid.endsWith('@g.us');
-        await this.whatsapp.enviarImagenJid(jid, imagen, caption, !esGrupo);
+        await this.whatsapp.enviarImagenJid(jid, imagen, caption, true);
         destino.estado_destino = 'enviado';
         destino.error = null;
         destino.enviado_en = new Date();

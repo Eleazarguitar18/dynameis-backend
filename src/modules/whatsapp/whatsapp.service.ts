@@ -120,12 +120,24 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
   private async simularComportamientoHumano(jid: string, texto?: string) {
     if (!this.sock) return;
     try {
-      await this.delayAleatorio(500, 1200);
+      // 1. Pausa inicial corta (como si el humano abriera el chat o adjuntara el archivo)
+      await this.delayAleatorio(1000, 2000);
+
+      // 2. Transmisión de estado 'Escribiendo...' en WhatsApp
       await this.sock.sendPresenceUpdate('composing', jid);
+
+      // 3. Cálculo de tiempo de tipeo proporcional al texto (o base para multimedia)
       const caracteres = texto ? texto.length : 20;
-      const tiempo = Math.min(Math.max(caracteres * 35, 900), 2500);
-      await this.delayAleatorio(tiempo, tiempo + 600);
+      const msPorCaracter = 50; // ~20 caracteres por segundo
+      const tiempoCalculado = caracteres * msPorCaracter;
+
+      // Mantener 'composing' entre 1.8s y máximo 4.5s
+      const tiempoTipeo = Math.min(Math.max(tiempoCalculado, 1800), 4500);
+      await this.delayAleatorio(tiempoTipeo, tiempoTipeo + 1000);
+
+      // 4. Detener el estado de tipeo
       await this.sock.sendPresenceUpdate('paused', jid);
+      await this.delayAleatorio(300, 800);
     } catch {
       // La presencia es opcional; no bloquea el envío.
     }
