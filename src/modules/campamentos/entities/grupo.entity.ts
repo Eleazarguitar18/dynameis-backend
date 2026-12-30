@@ -9,6 +9,7 @@ import {
 import { BaseEntityAudit } from '../../../common/entities/base-entity.audit';
 import { Puntuacion } from './puntuacion.entity';
 import { Campamento } from './campamento.entity';
+import { CampamentoJoven } from './campamento-joven.entity';
 
 @Entity('grupo')
 export class Grupo extends BaseEntityAudit {
@@ -36,4 +37,10 @@ export class Grupo extends BaseEntityAudit {
 
   @OneToMany(() => Puntuacion, (puntuacion) => puntuacion.grupo)
   puntuaciones: Puntuacion[];
+
+  @OneToMany(
+    () => CampamentoJoven,
+    (participante) => participante.grupo,
+  )
+  participantes: CampamentoJoven[];
 }

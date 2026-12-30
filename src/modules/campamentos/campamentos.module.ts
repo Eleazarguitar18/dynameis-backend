@@ -14,9 +14,12 @@ import { ActividadController } from './actividad.controller';
 import { ActividadService } from './actividad.service';
 import { PuntuacionController } from './puntuacion.controller';
 import { PuntuacionService } from './puntuacion.service';
+import { TableroController } from './tablero.controller';
+import { AiAssistantModule } from '../asistente-ia/asistente-ia.module';
 
 @Module({
   imports: [
+    AiAssistantModule,
     TypeOrmModule.forFeature([
       Campamento,
       CampamentoJoven,
@@ -31,6 +34,7 @@ import { PuntuacionService } from './puntuacion.service';
     GrupoController,
     ActividadController,
     PuntuacionController,
+    TableroController,
   ],
   providers: [
     CampamentoService,

@@ -12,6 +12,7 @@ import * as bcrypt from 'bcrypt';
 import * as crypto from 'crypto';
 import { Usuario } from './entities/usuario.entity';
 import { Persona } from '../personas/entities/persona.entity';
+import { Joven } from '../jovenes/entities/joven.entity';
 import { Role } from '../auth/entities/role.entity';
 import { MailService, MailDriver } from '../mail/mail.service';
 import {
@@ -47,6 +48,8 @@ export class UsuariosService {
     private readonly usuarioRepo: Repository<Usuario>,
     @InjectRepository(Persona)
     private readonly personaRepo: Repository<Persona>,
+    @InjectRepository(Joven)
+    private readonly jovenRepo: Repository<Joven>,
     @InjectRepository(Role)
     private readonly roleRepo: Repository<Role>,
     private readonly dataSource: DataSource,
@@ -145,32 +148,71 @@ export class UsuariosService {
     const passwordGenerada = !dto.password;
     const passwordPlano = dto.password || this.generarPasswordTemporal();
     const hash = await bcrypt.hash(passwordPlano, this.saltRounds);
+
+    let personaVinculada: Persona | null = null;
+    if (dto.id_persona !== undefined && dto.id_persona !== null) {
+      const candidata = await this.personaRepo.findOne({
+        where: { id: dto.id_persona, estado: true },
+      });
+      if (!candidata) {
+        throw new BadRequestException(
+          'La persona seleccionada no existe o está inactiva.',
+        );
+      }
+      const joven = await this.jovenRepo.findOne({
+        where: { id_persona: candidata.id, estado: true },
+      });
+      if (!joven) {
+        throw new BadRequestException(
+          'La persona seleccionada no corresponde a un joven activo.',
+        );
+      }
+      const yaVinculado = await this.usuarioRepo.findOne({
+        where: { id_persona: candidata.id },
+      });
+      if (yaVinculado) {
+        throw new ConflictException(
+          'Ese joven ya tiene una cuenta de usuario vinculada.',
+        );
+      }
+      personaVinculada = candidata;
+    }
+
     const nombres = this.limpiar(dto.nombres);
     const pApellido = this.limpiar(dto.p_apellido);
     const sApellido = this.limpiar(dto.s_apellido);
     if (!nombres || !pApellido) {
       throw new BadRequestException('Nombres y apellido paterno son obligatorios.');
     }
-    const name = this.nombreCompleto(nombres, pApellido, sApellido);
+    const name = personaVinculada
+      ? this.nombreCompleto(
+          personaVinculada.nombres,
+          personaVinculada.p_apellido,
+          personaVinculada.s_apellido,
+        )
+      : this.nombreCompleto(nombres, pApellido, sApellido);
 
     const qr = this.dataSource.createQueryRunner();
     await qr.connect();
     await qr.startTransaction();
     let usuarioId = 0;
     try {
-      const persona = qr.manager.create(Persona, {
-        nombres,
-        p_apellido: pApellido,
-        s_apellido: sApellido || null,
-        fecha_nacimiento: null,
-        ci: null,
-        celular: limpiarTelefono(dto.celular),
-        genero: '',
-        estado: true,
-        id_user_create: null,
-        id_user_update: null,
-      });
-      const personaGuardada = await qr.manager.save(persona);
+      const personaGuardada =
+        personaVinculada ??
+        (await qr.manager.save(
+          qr.manager.create(Persona, {
+            nombres,
+            p_apellido: pApellido,
+            s_apellido: sApellido || null,
+            fecha_nacimiento: null,
+            ci: null,
+            celular: limpiarTelefono(dto.celular),
+            genero: '',
+            estado: true,
+            id_user_create: null,
+            id_user_update: null,
+          }),
+        ));
       const usuario = qr.manager.create(Usuario, {
         name,
         email,
@@ -247,6 +289,41 @@ export class UsuariosService {
       if (!role) throw new BadRequestException('El rol seleccionado no existe.');
       user.id_role = role.id;
       user.role = role;
+    }
+    if (dto.id_persona !== undefined && dto.id_persona !== null) {
+      const candidata = await this.personaRepo.findOne({
+        where: { id: dto.id_persona, estado: true },
+      });
+      if (!candidata) {
+        throw new BadRequestException(
+          'La persona seleccionada no existe o está inactiva.',
+        );
+      }
+      const joven = await this.jovenRepo.findOne({
+        where: { id_persona: candidata.id, estado: true },
+      });
+      if (!joven) {
+        throw new BadRequestException(
+          'La persona seleccionada no corresponde a un joven activo.',
+        );
+      }
+      if (user.id_persona !== candidata.id) {
+        const yaVinculado = await this.usuarioRepo.findOne({
+          where: { id_persona: candidata.id },
+        });
+        if (yaVinculado && yaVinculado.id !== id) {
+          throw new ConflictException(
+            'Ese joven ya tiene una cuenta de usuario vinculada.',
+          );
+        }
+        user.id_persona = candidata.id;
+        user.persona = candidata;
+        user.name = this.nombreCompleto(
+          candidata.nombres,
+          candidata.p_apellido,
+          candidata.s_apellido,
+        );
+      }
     }
     if (dto.estado !== undefined) {
       if (id === currentUserId && dto.estado === false) {

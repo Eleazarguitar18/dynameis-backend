@@ -16,6 +16,11 @@ import {
   CreateCampamentoDto,
   UpdateCampamentoDto,
 } from './dto/campamento.dto';
+import {
+  AsignarGrupoJovenDto,
+  CrearGruposMasivoDto,
+  SugerirGruposDto,
+} from './dto/grupo-equipos.dto';
 import { Roles } from '../../common/auth/roles.decorator';
 import { ROLES } from '../../common/auth/roles.constants';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
@@ -115,5 +120,51 @@ export class CampamentoController {
     @CurrentUser() user: UsuarioAutenticado,
   ) {
     return this.campamentoService.quitarJoven(id, idJoven, user.sub);
+  }
+
+  @Patch(':id/jovenes/:idJoven/grupo')
+  @Roles(ROLES.ADMINISTRADOR, ROLES.OPERADOR)
+  @ApiOperation({
+    summary: 'Asigna o quita manualmente el grupo de un joven del campamento',
+  })
+  asignarGrupoJoven(
+    @Param('id', ParseIntPipe) id: number,
+    @Param('idJoven', ParseIntPipe) idJoven: number,
+    @Body() dto: AsignarGrupoJovenDto,
+    @CurrentUser() user: UsuarioAutenticado,
+  ) {
+    return this.campamentoService.asignarGrupoJoven(
+      id,
+      idJoven,
+      dto,
+      user.sub,
+    );
+  }
+
+  @Post(':id/grupos/sugerir')
+  @Roles(ROLES.ADMINISTRADOR, ROLES.OPERADOR)
+  @ApiOperation({
+    summary:
+      'Sugiere una distribución equilibrada de participantes en grupos (IA con respaldo local)',
+  })
+  sugerirGrupos(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: SugerirGruposDto,
+  ) {
+    return this.campamentoService.sugerirGrupos(id, dto);
+  }
+
+  @Post(':id/grupos/masivo')
+  @Roles(ROLES.ADMINISTRADOR, ROLES.OPERADOR)
+  @ApiOperation({
+    summary:
+      'Crea todos los grupos y asigna a los participantes en una sola operación transaccional',
+  })
+  crearGruposMasivo(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: CrearGruposMasivoDto,
+    @CurrentUser() user: UsuarioAutenticado,
+  ) {
+    return this.campamentoService.crearGruposMasivo(id, dto, user.sub);
   }
 }
