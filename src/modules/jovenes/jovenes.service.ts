@@ -173,6 +173,7 @@ export class JovenesService {
       .getMany();
     return jovenes.map((j) => ({
       id: j.id,
+      id_persona: j.persona.id,
       alias: j.alias,
       recibe_comunicados: j.recibe_comunicados,
       nombre_completo: [
@@ -185,6 +186,7 @@ export class JovenesService {
         .trim(),
       nombres: j.persona.nombres,
       p_apellido: j.persona.p_apellido,
+      s_apellido: j.persona.s_apellido,
       celular: j.persona.celular,
       ci: j.persona.ci,
     }));

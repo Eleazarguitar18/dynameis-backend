@@ -99,6 +99,24 @@ export interface ResumenPablo {
   fuente: 'reglas' | 'groq' | 'fallback';
 }
 
+export interface ParticipanteSugerenciaGrupo {
+  id: number;
+  nombre: string;
+  edad: number | null;
+  genero: string;
+}
+
+export interface GrupoSugeridoIa {
+  nombre: string;
+  color_hex: string | null;
+  ids_jovenes: number[];
+}
+
+export interface SugerenciaGruposIa {
+  grupos: GrupoSugeridoIa[];
+  criterios: string;
+}
+
 @Injectable()
 export class AsistenteIaService {
   private readonly logger = new Logger(AsistenteIaService.name);
@@ -458,6 +476,109 @@ export class AsistenteIaService {
       );
     }
     return { mensaje };
+  }
+
+  /* =========================================================
+     SUGERENCIA DE GRUPOS DE CAMPAMENTO (GROQ + FALLBACK LOCAL)
+  ========================================================= */
+
+  async sugerirDistribucionGrupos(input: {
+    nombre_campamento: string;
+    numero_grupos: number;
+    participantes: ParticipanteSugerenciaGrupo[];
+    nombres_existentes?: string[];
+  }): Promise<SugerenciaGruposIa | null> {
+    const key = this.groqKey;
+    if (!key || input.participantes.length === 0) return null;
+
+    const system = [
+      'Eres un organizador experto de campamentos de jóvenes y ayudas a formar grupos equitativos.',
+      'Debes repartir a TODOS los participantes exactamente en la cantidad de grupos solicitada.',
+      'Criterios obligatorios:',
+      '1. Equilibra la cantidad de integrantes por grupo (pueden diferir en 1 si no es divisible, nunca dejes grupos vacíos si hay suficientes participantes).',
+      '2. Equilibra la proporción de género (M, F, Otro, sin especificar) en cada grupo.',
+      '3. Equilibra las edades: mezcla participantes mayores y menores de modo que la edad promedio y el rango de edades de los grupos sean parecidos. Evita grupos solo de los mayores o solo de los menores.',
+      '4. Usa exactamente los IDs numéricos recibidos, no inventes ni omitas ninguno, y no repitas ningún ID.',
+      '5. Propón nombres cortos, juveniles y motivadores para cada grupo (máximo 30 caracteres), sin repetir y distintos de los nombres existentes.',
+      '6. Asigna a cada grupo un color hexadecimal distinto y legible en fondo oscuro.',
+      'Responde ÚNICAMENTE con un JSON válido, sin markdown ni explicaciones, con esta forma exacta:',
+      '{"grupos":[{"nombre":"...","color_hex":"#RRGGBB","ids_jovenes":[1,2,3]}],"criterios":"breve explicación de la estrategia de equilibrio usada"}',
+      'La cantidad de elementos en "grupos" debe ser exactamente la solicitada.',
+    ].join('\n');
+
+    const user = JSON.stringify(
+      {
+        campamento: input.nombre_campamento,
+        numero_grupos: input.numero_grupos,
+        nombres_existentes: input.nombres_existentes ?? [],
+        participantes: input.participantes,
+      },
+      null,
+      2,
+    );
+
+    try {
+      const contenido = await this.groqJson([
+        { role: 'system', content: system },
+        { role: 'user', content: user },
+      ]);
+      const data = this.parsearJsonIa(contenido) as {
+        grupos?: unknown;
+        criterios?: unknown;
+      } | null;
+      if (!data || !Array.isArray(data.grupos)) return null;
+      if (data.grupos.length !== input.numero_grupos) return null;
+
+      const idsEsperados = new Set(input.participantes.map((p) => p.id));
+      const idsVistos = new Set<number>();
+      const nombresVistos = new Set<string>();
+      const grupos: GrupoSugeridoIa[] = [];
+
+      for (const raw of data.grupos) {
+        if (!raw || typeof raw !== 'object') return null;
+        const g = raw as Record<string, unknown>;
+        const nombre = this.limitarTexto(this.sinEmojis(g.nombre), 60);
+        if (nombre.length < 2) return null;
+        const nombreKey = nombre.toLowerCase();
+        if (nombresVistos.has(nombreKey)) return null;
+        nombresVistos.add(nombreKey);
+
+        const crudos = Array.isArray(g.ids_jovenes)
+          ? g.ids_jovenes
+          : Array.isArray(g.jovenes)
+            ? g.jovenes
+            : Array.isArray(g.ids)
+              ? g.ids
+              : null;
+        if (!crudos) return null;
+        const ids = crudos.map((v) => Number(v));
+        if (ids.some((id) => !Number.isInteger(id))) return null;
+        if (ids.length === 0) return null;
+        for (const id of ids) {
+          if (!idsEsperados.has(id) || idsVistos.has(id)) return null;
+          idsVistos.add(id);
+        }
+        const color =
+          typeof g.color_hex === 'string' && /^#[0-9a-fA-F]{6}$/.test(g.color_hex)
+            ? g.color_hex
+            : null;
+        grupos.push({ nombre, color_hex: color, ids_jovenes: ids });
+      }
+
+      if (idsVistos.size !== idsEsperados.size) return null;
+      const criterios = this.limitarTexto(
+        this.sinEmojis(data.criterios),
+        600,
+      );
+      return { grupos, criterios };
+    } catch (error) {
+      this.logger.warn(
+        `No se pudo obtener sugerencia de grupos con Groq: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+      return null;
+    }
   }
 
   private promptSistemaComunicado(

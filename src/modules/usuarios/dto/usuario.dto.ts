@@ -49,6 +49,16 @@ export class CreateUsuarioDto {
   @IsString()
   @MaxLength(30)
   celular?: string;
+
+  @ApiPropertyOptional({
+    example: 12,
+    description:
+      'ID de la persona (joven) a la que se vincula la cuenta, usado para el rol Participante.',
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt({ message: 'id_persona debe ser un entero.' })
+  id_persona?: number;
 }
 
 export class UpdateUsuarioDto extends PartialType(CreateUsuarioDto) {

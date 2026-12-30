@@ -8,6 +8,7 @@ import {
 } from 'typeorm';
 import { BaseEntityAudit } from '../../../common/entities/base-entity.audit';
 import { Campamento } from './campamento.entity';
+import { Grupo } from './grupo.entity';
 import { Joven } from '../../jovenes/entities/joven.entity';
 
 @Entity('campamento_joven')
@@ -34,4 +35,14 @@ export class CampamentoJoven extends BaseEntityAudit {
 
   @Column({ type: 'varchar', length: 80, nullable: true })
   rol: string | null;
+
+  @ManyToOne(() => Grupo, (grupo) => grupo.participantes, {
+    nullable: true,
+    onDelete: 'SET NULL',
+  })
+  @JoinColumn({ name: 'id_grupo' })
+  grupo: Grupo | null;
+
+  @Column({ name: 'id_grupo', type: 'int', nullable: true })
+  id_grupo: number | null;
 }
