@@ -44,6 +44,7 @@ export class ActividadService {
       nombre: dto.nombre.trim(),
       descripcion: dto.descripcion?.trim() || null,
       puntos_base: Number(dto.puntos_base ?? 0),
+      porcentaje_reduccion: Number(dto.porcentaje_reduccion ?? 50),
       categoria: dto.categoria?.trim() || null,
       id_campamento: idCampamento,
       estado: true,
@@ -92,6 +93,9 @@ export class ActividadService {
     }
     if (dto.puntos_base !== undefined) {
       actividad.puntos_base = Number(dto.puntos_base);
+    }
+    if (dto.porcentaje_reduccion !== undefined) {
+      actividad.porcentaje_reduccion = Number(dto.porcentaje_reduccion);
     }
     if (dto.categoria !== undefined) {
       actividad.categoria = dto.categoria?.trim() || null;

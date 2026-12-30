@@ -1149,10 +1149,17 @@ export class CampamentoService {
         nombre: actividad.nombre,
         descripcion: actividad.descripcion,
         puntos_base: Number(actividad.puntos_base || 0),
+        porcentaje_reduccion: Number(actividad.porcentaje_reduccion ?? 50),
         categoria: actividad.categoria,
         total_otorgado,
         veces_puntuada: propias.length,
-        puntuaciones: propias.map((puntuacion) => ({
+        puntuaciones: [...propias]
+          .sort(
+            (a, b) =>
+              Number(b.monto || 0) - Number(a.monto || 0) ||
+              a.id - b.id,
+          )
+          .map((puntuacion) => ({
           id_grupo: puntuacion.id_grupo,
           grupo_nombre:
             puntuacion.grupo?.nombre ?? `Grupo #${puntuacion.id_grupo}`,
