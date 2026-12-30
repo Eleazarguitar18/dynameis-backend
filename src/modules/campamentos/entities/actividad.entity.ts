@@ -24,6 +24,9 @@ export class Actividad extends BaseEntityAudit {
   @Column({ type: 'double precision', default: 0 })
   puntos_base: number;
 
+  @Column({ type: 'double precision', default: 50 })
+  porcentaje_reduccion: number;
+
   @Column({ type: 'varchar', length: 80, nullable: true })
   categoria: string | null;
 

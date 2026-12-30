@@ -8,7 +8,10 @@ import {
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { PuntuacionService } from './puntuacion.service';
-import { CreatePuntuacionDto } from './dto/puntuacion.dto';
+import {
+  CreatePuntuacionDto,
+  RegistrarResultadoActividadDto,
+} from './dto/puntuacion.dto';
 import { Roles } from '../../common/auth/roles.decorator';
 import { ROLES } from '../../common/auth/roles.constants';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
@@ -28,6 +31,24 @@ export class PuntuacionController {
     @CurrentUser() user: UsuarioAutenticado,
   ) {
     return this.puntuacionService.create(dto, user.sub);
+  }
+
+  @Post('actividad/:id/resultado')
+  @Roles(ROLES.ADMINISTRADOR, ROLES.OPERADOR)
+  @ApiOperation({
+    summary:
+      'Registra el resultado de una actividad y reparte puntos por lugar entre todos los grupos',
+  })
+  registrarResultadoActividad(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: RegistrarResultadoActividadDto,
+    @CurrentUser() user: UsuarioAutenticado,
+  ) {
+    return this.puntuacionService.registrarResultadoActividad(
+      id,
+      dto,
+      user.sub,
+    );
   }
 
   @Get('grupo/:id')
